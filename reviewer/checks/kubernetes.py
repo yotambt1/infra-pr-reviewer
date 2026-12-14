@@ -51,7 +51,7 @@ def check(path: str, text: str) -> list[Finding]:
             cname = c.get("name", "?")
             sc = c.get("securityContext") or {}
             image = str(c.get("image", ""))
-            needle = f"name: {cname}"
+            needle = f"- name: {cname}"
             if sc.get("privileged"):
                 add("K8S_PRIVILEGED", "critical", "privileged", f"container '{cname}' runs privileged",
                     "Remove privileged: true. Grant only the specific capability you need (capabilities.add).")

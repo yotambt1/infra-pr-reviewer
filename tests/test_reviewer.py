@@ -142,3 +142,10 @@ def test_cli_git_diff_mode(tmp_path, monkeypatch):
     out = tmp_path / "r.json"
     assert main(["--base", "main", "--format", "json", "-o", str(out), "--fail-on", "high"]) == 1
     assert [f["rule"] for f in json.loads(out.read_text())["findings"]] == ["DOCKER_ROOT_USER"]
+
+
+def test_container_findings_point_at_the_container():
+    text = open("evals/cases/k8s-insecure-deployment/deploy.yaml").read()
+    container_line = text.splitlines().index("        - name: api") + 1
+    f = {x.rule: x.line for x in checks.run("deploy.yaml", text)}
+    assert f["K8S_NO_RESOURCES"] == container_line and f["K8S_RUN_AS_ROOT"] == container_line
