@@ -1,0 +1,82 @@
+name: infra-pr-reviewer
+description: Review infrastructure changes in a PR (Kubernetes, Terraform, Dockerfiles, GitHub Actions) with rules + Claude, and comment on the PR.
+branding:
+  icon: shield
+  color: orange
+
+inputs:
+  anthropic-api-key:
+    description: Enables AI explanations and extra findings. Without it the review runs on rules only.
+    required: false
+    default: ""
+  fail-on:
+    description: Fail the check at this severity or worse (critical, high, medium, low, never)
+    required: false
+    default: critical
+  model:
+    required: false
+    default: claude-sonnet-5-5
+  comment:
+    description: Post/update a PR comment
+    required: false
+    default: "true"
+
+outputs:
+  verdict:
+    description: approve | comment | request_changes
+    value: ${{ steps.review.outputs.verdict }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v7
+      with:
+        python-version: "3.13"
+
+    - name: Install
+      shell: bash
+      run: pip install -q -r "$GITHUB_ACTION_PATH/requirements.txt"
+
+    - name: Review
+      id: review
+      shell: bash
+      env:
+        ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
+        REVIEWER_MODEL: ${{ inputs.model }}
+        BASE_REF: ${{ github.base_ref }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        PYTHONPATH: ${{ github.action_path }}
+      run: |
+        git fetch --no-tags --depth=200 origin "$BASE_REF"
+        set +e
+        python -m reviewer --base "origin/$BASE_REF" --format md -o review.md --fail-on "$FAIL_ON"
+        code=$?
+        python -m reviewer --base "origin/$BASE_REF" --format json -o review.json --fail-on never
+        set -e
+        echo "verdict=$(python -c 'import json;print(json.load(open("review.json"))["verdict"])')" >> "$GITHUB_OUTPUT"
+        cat review.md >> "$GITHUB_STEP_SUMMARY"
+        echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+
+    - name: Comment on the PR (update the previous review instead of adding a new one)
+      if: inputs.comment == 'true' && github.event.pull_request.number
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PR: ${{ github.event.pull_request.number }}
+        REPO: ${{ github.repository }}
+      run: |
+        existing=$(gh api "repos/$REPO/issues/$PR/comments" --paginate \
+          --jq '.[] | select(.body | startswith("<!-- infra-pr-reviewer -->")) | .id' | tail -1)
+        if [ -n "$existing" ]; then
+          gh api -X PATCH "repos/$REPO/issues/comments/$existing" -F body=@review.md >/dev/null
+        else
+          gh api -X POST "repos/$REPO/issues/$PR/comments" -F body=@review.md >/dev/null
+        fi
+
+    - name: Gate
+      shell: bash
+      env:
+        CODE: ${{ steps.review.outputs.exit_code }}
+        FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        if [ "$CODE" != "0" ]; then echo "::error::Findings at or above '$FAIL_ON' severity"; exit 1; fi

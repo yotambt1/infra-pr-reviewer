@@ -1,0 +1,21 @@
+# Uses this repo's own action on its pull requests.
+name: infra review
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write   # to post the review comment
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: ./
+        with:
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}   # optional; forks get rules-only
+          fail-on: high
